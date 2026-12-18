@@ -175,9 +175,18 @@ export default function ManifestoPage() {
                   <span className="text-white/80 font-bold">
                     ArtCompute Microgrants
                   </span>{" "}
-                  — 5-50 GPU hours for open source AI art projects. You describe
-                  what you want to do, an AI reviews your application, and if
-                  approved you get given a grant within minutes.
+                  — free GPU time for open source AI art projects. The first grant is 10 hours; the
+                  bot auto-approves up to <span className="text-white/70 font-bold">$75</span> on its
+                  own (≈28h L40S · 19h A100 80GB · 12h H100), and bigger asks go to a moderator, up
+                  to 80h. Grants are delivered as Modal GPU sandboxes with raw SSH access: describe
+                  what you want to do, an AI reviews your application, and if approved you get your
+                  machine within minutes.
+                </p>
+                <p className="text-xs md:text-sm leading-6 md:leading-7 text-white/55 mt-3 max-w-lg">
+                  Paying grants out in SOL was the bottleneck — wallets and funding cloud accounts
+                  slowed everyone down — so the treasury buys Modal credit now instead. Nothing is
+                  ever paid out in crypto: no wallet, nothing to claim, just a machine you can SSH
+                  into.
                 </p>
               </section>
 
@@ -264,7 +273,7 @@ export default function ManifestoPage() {
               <section className="max-w-3xl mx-auto px-5 md:px-10 mt-12 md:mt-20">
                 <div className="border border-white/8 bg-white/[0.02] p-6 md:p-10">
                   <h3 className="font-serif text-lg md:text-2xl font-normal leading-tight text-white/90 tracking-tight mb-4 md:mb-6">
-                    Get an Instant Response for GPU Hours
+                    Get GPU Hours in Minutes
                   </h3>
                   <p className="text-xs md:text-sm leading-6 md:leading-7 text-white/55">
                     These are all examples of people extending the capabilities of
