@@ -7,49 +7,68 @@ import { VideoShowcase, ArtistBadge, SHOWCASE } from "./VideoShowcase";
 const SUPABASE_URL = "https://ujlwuvkrxlvoswwkerdf.supabase.co";
 const SUPABASE_KEY = "sb_publishable_O38oPBafrBoFrpi_rlWJvA_UJrulFsx";
 
+interface Attachment {
+  url: string;
+  filename: string;
+}
+
 interface Grant {
-  id: number;
-  applicant_id: string;
+  id: string;
+  thread_id: string | null;
+  applicant_id: string | null;
+  grant_mode: string;
   status: string;
   gpu_type: string | null;
   recommended_hours: number | null;
   gpu_rate_usd: number | null;
   total_cost_usd: number | null;
-  sol_amount: number | null;
-  sol_price_usd: number | null;
-  wallet_address: string | null;
-  tx_signature: string | null;
-  llm_assessment: string | null;
+  initial_credit_usd: number | null;
+  reup_credit_usd: number | null;
+  spent_usd: number | null;
+  remaining_usd: number | null;
+  hours_granted: number | null;
+  hours_used: number | null;
+  hours_remaining: number | null;
+  reup_count: number | null;
+  machine_state: string | null;
+  delivery_update_count: number | null;
+  latest_delivery_status: string | null;
+  display_name: string | null;
+  avatar_url: string | null;
   thread_content: string | null;
-  created_at: string;
+  public_response: string | null;
+  attachment_urls: Attachment[] | null;
+  sol_amount: number | null;
+  tx_signature: string | null;
+  created_at: string | null;
   approved_at: string | null;
   paid_at: string | null;
-  rejected_at: string | null;
-  attachment_urls: { url: string; filename: string }[];
+  compute_activated_at: string | null;
+  compute_depleted_at: string | null;
 }
 
-interface Member {
-  member_id: string;
-  username: string;
-  global_name: string | null;
-  avatar_url: string | null;
-  stored_avatar_url: string | null;
+const STATUS_STYLES: Record<string, string> = {
+  active: "text-[#39ff14]/70 border-[#39ff14]/25 bg-[#39ff14]/[0.06]",
+  depleted: "text-[#fbbf24]/70 border-[#fbbf24]/25 bg-[#fbbf24]/[0.06]",
+  completed: "text-[#a78bfa]/70 border-[#a78bfa]/25 bg-[#a78bfa]/[0.06]",
+};
+
+function toNum(v: number | string | null | undefined): number | null {
+  if (v === null || v === undefined) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
 }
 
-interface ParsedAssessment {
-  reasoning: string;
-  response: string;
+function fmtHours(v: number | string | null | undefined): string {
+  const n = toNum(v);
+  return n === null ? "—" : `${n.toLocaleString("en-US", { maximumFractionDigits: 1 })}h`;
 }
 
-const ACCEPTED_STATUSES = ["awaiting_wallet", "approved", "paid"];
-
-function parseAssessment(raw: string | null): ParsedAssessment | null {
-  if (!raw) return null;
-  try {
-    return JSON.parse(raw);
-  } catch {
-    return null;
-  }
+function fmtUsd(v: number | string | null | undefined): string {
+  const n = toNum(v);
+  return n === null
+    ? "—"
+    : n.toLocaleString("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 }
 
 function formatDate(dateStr: string | null): string {
@@ -67,50 +86,32 @@ function formatGpuType(gpu: string | null): string {
   return gpu.replace(/_/g, " ");
 }
 
-async function fetchFromSupabase<T>(table: string, params: string): Promise<T> {
-  const res = await fetch(`${SUPABASE_URL}/rest/v1/${table}?${params}`, {
+async function fetchFromSupabase<T>(view: string): Promise<T> {
+  const res = await fetch(`${SUPABASE_URL}/rest/v1/${view}`, {
     headers: {
       apikey: SUPABASE_KEY,
       Authorization: `Bearer ${SUPABASE_KEY}`,
     },
   });
-  // Parse with big integer safety — replace bare large numbers with strings
-  const text = await res.text();
-  const safe = text.replace(
-    /:\s*(\d{16,})/g,
-    ': "$1"'
-  );
-  return JSON.parse(safe);
+  if (!res.ok) {
+    throw new Error(`Supabase ${view} responded ${res.status}`);
+  }
+  // IDs are cast to TEXT by public_grants_view — no BigInt coercion needed.
+  return res.json();
 }
 
 export default function GrantsPage() {
   const [grants, setGrants] = useState<Grant[]>([]);
-  const [members, setMembers] = useState<Map<string, Member>>(new Map());
   const [loading, setLoading] = useState(true);
-  const [expandedId, setExpandedId] = useState<number | null>(null);
+  const [expandedId, setExpandedId] = useState<string | null>(null);
 
   useEffect(() => {
     const load = async () => {
       try {
-        // Fetch accepted grants
-        const statusFilter = ACCEPTED_STATUSES.map((s) => `"${s}"`).join(",");
-        const grantData = await fetchFromSupabase<Grant[]>(
-          "grant_applications",
-          `select=*&status=in.(${statusFilter})&order=created_at.desc`
+        const data = await fetchFromSupabase<Grant[]>(
+          "public_grants_view?select=*&order=created_at.desc"
         );
-        setGrants(grantData);
-
-        // Fetch member info for all applicants
-        const applicantIds = [...new Set(grantData.map((g) => g.applicant_id))];
-        if (applicantIds.length > 0) {
-          const memberData = await fetchFromSupabase<Member[]>(
-            "members",
-            `select=member_id,username,global_name,avatar_url,stored_avatar_url&member_id=in.(${applicantIds.join(",")})`
-          );
-          const memberMap = new Map<string, Member>();
-          memberData.forEach((m) => memberMap.set(String(m.member_id), m));
-          setMembers(memberMap);
-        }
+        setGrants(Array.isArray(data) ? data : []);
       } catch (e) {
         console.error("Failed to load grants:", e);
       } finally {
@@ -120,7 +121,15 @@ export default function GrantsPage() {
     load();
   }, []);
 
-  const totalHours = grants.reduce((sum, g) => sum + (g.recommended_hours || 0), 0);
+  // Money, not a sum of mixed L40S / A100 / H100 / legacy SOL hours: what each
+  // grant mode actually allocated. Credit includes re-ups so that
+  // `Spent + Remaining = Credit` stays true per grant.
+  const modalGrants = grants.filter((g) => g.grant_mode === "modal_compute");
+  const legacyGrants = grants.length - modalGrants.length;
+  const creditAllocatedUsd = modalGrants.reduce(
+    (sum, g) => sum + (toNum(g.initial_credit_usd) ?? 0) + (toNum(g.reup_credit_usd) ?? 0),
+    0
+  );
 
   return (
     <div className="min-h-screen scanlines grain relative flex flex-col">
@@ -153,13 +162,17 @@ export default function GrantsPage() {
               Approved Grants
             </h2>
             <p className="text-xs md:text-sm leading-6 text-white/45 mt-3 max-w-lg">
-              Open source AI art projects funded through ArtCompute micro-grants.
+              Open source AI art projects funded through ArtCompute micro-grants — delivered as
+              Modal GPU sandboxes with raw SSH access.
+            </p>
+            <p className="text-[11px] md:text-xs leading-5 text-white/30 mt-2 max-w-lg">
+              Earlier grants were paid in SOL; new grants are Modal GPU credit with direct SSH.
             </p>
           </section>
 
           {/* Stats */}
           {!loading && grants.length > 0 && (
-            <section className="grid grid-cols-2 gap-px mb-8 md:mb-14">
+            <section className="grid grid-cols-3 gap-px mb-8 md:mb-14">
               <div className="border border-[#39ff14]/10 bg-[#39ff14]/[0.03] p-2.5 md:p-5">
                 <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/40">
                   Grants
@@ -173,13 +186,24 @@ export default function GrantsPage() {
               </div>
               <div className="border border-[#a78bfa]/10 bg-[#a78bfa]/[0.03] p-2.5 md:p-5">
                 <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#a78bfa]/50">
-                  Compute
+                  Modal credit
                 </p>
                 <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
-                  {totalHours}h
+                  {fmtUsd(creditAllocatedUsd)}
                 </p>
                 <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
-                  GPU hours allocated
+                  allocated to artists
+                </p>
+              </div>
+              <div className="border border-[#38bdf8]/10 bg-[#38bdf8]/[0.03] p-2.5 md:p-5">
+                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#38bdf8]/50">
+                  Legacy SOL
+                </p>
+                <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
+                  {legacyGrants}
+                </p>
+                <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
+                  earlier grants
                 </p>
               </div>
             </section>
@@ -205,19 +229,22 @@ export default function GrantsPage() {
 
           {/* Grant list */}
           <div className="space-y-px">
-            {grants.map((grant) => {
-              const member = members.get(String(grant.applicant_id));
-              const assessment = parseAssessment(grant.llm_assessment);
+            {grants.map((grant, index) => {
+              const isModal = grant.grant_mode === "modal_compute";
               const isExpanded = expandedId === grant.id;
-              const displayName =
-                member?.global_name || member?.username || "Unknown";
+              const displayName = grant.display_name || "Unknown";
+              const reupCount = toNum(grant.reup_count) ?? 0;
+              const attachments = Array.isArray(grant.attachment_urls)
+                ? grant.attachment_urls.filter((a) => a && a.url)
+                : [];
+              const deliveryCount = toNum(grant.delivery_update_count) ?? 0;
 
               return (
                 <motion.div
                   key={grant.id}
                   initial={{ opacity: 0, y: 12 }}
                   animate={{ opacity: 1, y: 0 }}
-                  transition={{ duration: 0.4, delay: grants.indexOf(grant) * 0.08 }}
+                  transition={{ duration: 0.4, delay: index * 0.08 }}
                   className="border border-white/8 bg-white/[0.02]"
                 >
                   {/* Grant header — clickable */}
@@ -228,9 +255,9 @@ export default function GrantsPage() {
                     <div className="flex items-center gap-3 md:gap-4 min-w-0">
                       {/* Avatar */}
                       <div className="w-8 h-8 md:w-10 md:h-10 rounded-full bg-white/8 flex-shrink-0 overflow-hidden border border-white/10">
-                        {(member?.stored_avatar_url || member?.avatar_url) ? (
+                        {grant.avatar_url ? (
                           <img
-                            src={member.stored_avatar_url || member.avatar_url!}
+                            src={grant.avatar_url}
                             alt={displayName}
                             className="w-full h-full object-cover"
                           />
@@ -242,8 +269,17 @@ export default function GrantsPage() {
                       </div>
                       {/* Name + project title */}
                       <div className="min-w-0">
-                        <p className="text-xs md:text-sm font-bold text-white/80 truncate">
+                        <p className="text-xs md:text-sm font-bold text-white/80 truncate flex items-center gap-2">
                           {displayName}
+                          {isModal && grant.machine_state === "running" && (
+                            <span className="inline-flex items-center gap-1 text-[8px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/70">
+                              <span className="relative flex h-2 w-2">
+                                <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#39ff14] opacity-60" />
+                                <span className="relative inline-flex h-2 w-2 rounded-full bg-[#39ff14]" />
+                              </span>
+                              live
+                            </span>
+                          )}
                         </p>
                         <p className="text-[10px] md:text-[11px] text-white/30 truncate">
                           {grant.thread_content?.match(/^\*\*(.+?)\*\*/)?.[1] || "Grant Application"}
@@ -257,30 +293,52 @@ export default function GrantsPage() {
                           {formatGpuType(grant.gpu_type)}
                         </span>
                       )}
-                      {/* Hours (primary) + cost (secondary) */}
-                      {grant.recommended_hours && (
-                        <div className="text-right leading-tight">
-                          <p className="text-xs md:text-sm font-bold text-[#39ff14]/70">
-                            {grant.recommended_hours}h
-                          </p>
-                          {grant.total_cost_usd && (
-                            <p className="text-[9px] md:text-[10px] text-white/30 mt-0.5">
-                              ${grant.total_cost_usd.toFixed(0)}
-                            </p>
+                      {/* Hours (modal) / hours+cost (legacy) */}
+                      {isModal
+                        ? toNum(grant.hours_granted) !== null && (
+                            <div className="text-right leading-tight">
+                              <p className="text-xs md:text-sm font-bold text-[#39ff14]/70">
+                                {fmtHours(grant.hours_granted)}
+                                {reupCount > 0 && (
+                                  <span className="ml-1.5 text-[8px] md:text-[9px] font-bold tracking-[0.1em] uppercase align-middle text-[#a78bfa]/70 border border-[#a78bfa]/30 bg-[#a78bfa]/[0.06] px-1 py-0.5">
+                                    +{reupCount} re-up{reupCount > 1 ? "s" : ""}
+                                  </span>
+                                )}
+                              </p>
+                              <p className="text-[9px] md:text-[10px] text-white/30 mt-0.5">
+                                {fmtHours(grant.hours_remaining)} left
+                              </p>
+                            </div>
+                          )
+                        : toNum(grant.recommended_hours) !== null && (
+                            <div className="text-right leading-tight">
+                              <p className="text-xs md:text-sm font-bold text-[#39ff14]/70">
+                                {fmtHours(grant.recommended_hours)}
+                              </p>
+                              {toNum(grant.total_cost_usd) !== null && (
+                                <p className="text-[9px] md:text-[10px] text-white/30 mt-0.5">
+                                  {fmtUsd(grant.total_cost_usd)}
+                                </p>
+                              )}
+                            </div>
                           )}
-                        </div>
-                      )}
+                      {/* Mode badge */}
+                      <span
+                        className={`text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase px-2 py-1 border ${
+                          isModal
+                            ? "text-[#38bdf8]/60 border-[#38bdf8]/20 bg-[#38bdf8]/[0.05]"
+                            : "text-white/40 border-white/12 bg-white/[0.03]"
+                        }`}
+                      >
+                        {isModal ? "Modal" : "Legacy SOL"}
+                      </span>
                       {/* Status badge */}
                       <span
                         className={`text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase px-2 py-1 border ${
-                          grant.status === "paid"
-                            ? "text-[#39ff14]/60 border-[#39ff14]/20 bg-[#39ff14]/[0.05]"
-                            : "text-[#a78bfa]/60 border-[#a78bfa]/20 bg-[#a78bfa]/[0.05]"
+                          STATUS_STYLES[grant.status] ?? "text-white/50 border-white/15 bg-white/[0.03]"
                         }`}
                       >
-                        {grant.status === "awaiting_wallet"
-                          ? "Approved"
-                          : grant.status}
+                        {grant.status}
                       </span>
                       {/* Expand icon */}
                       <ChevronDown
@@ -303,112 +361,173 @@ export default function GrantsPage() {
                         className="overflow-hidden"
                       >
                         <div className="px-4 md:px-6 pb-5 md:pb-6 border-t border-white/5">
-                          {/* Detail grid */}
-                          <div className="grid grid-cols-2 md:grid-cols-4 gap-px mt-4 md:mt-5">
-                            {grant.gpu_type && (
-                              <div className="bg-white/[0.02] p-3">
-                                <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-white/25">
-                                  GPU
-                                </p>
-                                <p className="text-[11px] text-white/60 mt-1">
-                                  {formatGpuType(grant.gpu_type)}
-                                </p>
+                          {isModal ? (
+                            <>
+                              {/* Modal compute detail grid */}
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-px mt-4 md:mt-5">
+                                <Detail label="GPU" value={formatGpuType(grant.gpu_type)} />
+                                <Detail
+                                  label="Hours granted"
+                                  value={
+                                    reupCount > 0
+                                      ? `${fmtHours(grant.hours_granted)} (+${reupCount} re-up${reupCount > 1 ? "s" : ""})`
+                                      : fmtHours(grant.hours_granted)
+                                  }
+                                />
+                                <Detail label="Hours used" value={fmtHours(grant.hours_used)} />
+                                <Detail
+                                  label="Hours remaining"
+                                  value={fmtHours(grant.hours_remaining)}
+                                />
                               </div>
-                            )}
-                            {grant.recommended_hours && (
-                              <div className="bg-white/[0.02] p-3">
-                                <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-white/25">
-                                  Hours
-                                </p>
-                                <p className="text-[11px] text-white/60 mt-1">
-                                  {grant.recommended_hours}h
-                                </p>
-                              </div>
-                            )}
-                            {grant.gpu_rate_usd && (
-                              <div className="bg-white/[0.02] p-3">
-                                <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-white/25">
-                                  Rate
-                                </p>
-                                <p className="text-[11px] text-white/60 mt-1">
-                                  ${grant.gpu_rate_usd.toFixed(2)}/hr
-                                </p>
-                              </div>
-                            )}
-                            {grant.total_cost_usd && (
-                              <div className="bg-white/[0.02] p-3">
-                                <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-white/25">
-                                  Total
-                                </p>
-                                <p className="text-[11px] text-[#39ff14]/60 font-bold mt-1">
-                                  ${grant.total_cost_usd.toFixed(2)}
-                                </p>
-                              </div>
-                            )}
-                          </div>
 
-                          {/* Dates */}
-                          <div className="flex gap-6 mt-4 text-[10px] text-white/25">
-                            <span>
-                              Applied{" "}
-                              <span className="text-white/40">
-                                {formatDate(grant.created_at)}
-                              </span>
-                            </span>
-                            {grant.approved_at && (
-                              <span>
-                                Approved{" "}
-                                <span className="text-[#39ff14]/40">
-                                  {formatDate(grant.approved_at)}
-                                </span>
-                              </span>
-                            )}
-                            {grant.paid_at && (
-                              <span>
-                                Paid{" "}
-                                <span className="text-[#39ff14]/40">
-                                  {formatDate(grant.paid_at)}
-                                </span>
-                              </span>
-                            )}
-                          </div>
+                              {/* USD accounting */}
+                              <div className="grid grid-cols-3 gap-px mt-px">
+                                <Detail
+                                  label="Credit"
+                                  value={fmtUsd(
+                                    (toNum(grant.initial_credit_usd) ?? 0) +
+                                      (toNum(grant.reup_credit_usd) ?? 0)
+                                  )}
+                                />
+                                <Detail label="Spent" value={fmtUsd(grant.spent_usd)} />
+                                <Detail
+                                  label="Remaining"
+                                  value={fmtUsd(grant.remaining_usd)}
+                                  accent="text-[#39ff14]/60"
+                                />
+                              </div>
 
-                          {/* Transaction info */}
-                          {grant.tx_signature && (
-                            <div className="mt-3 text-[10px]">
-                              <span className="text-white/25">Tx: </span>
-                              <a
-                                href={`https://solscan.io/tx/${grant.tx_signature}`}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-white/40 hover:text-[#39ff14]/60 underline break-all"
-                              >
-                                {grant.tx_signature.slice(0, 20)}...
-                                <ExternalLink size={9} className="inline ml-1" />
-                              </a>
-                            </div>
+                              {/* Delivery updates */}
+                              <div className="flex flex-wrap gap-6 mt-4 text-[10px] text-white/25">
+                                <span>
+                                  Delivery updates{" "}
+                                  <span className="text-white/40">{deliveryCount}</span>
+                                </span>
+                                {grant.latest_delivery_status && (
+                                  <span>
+                                    Latest{" "}
+                                    <span className="text-white/40">
+                                      {grant.latest_delivery_status}
+                                    </span>
+                                  </span>
+                                )}
+                                {grant.compute_activated_at && (
+                                  <span>
+                                    Activated{" "}
+                                    <span className="text-[#39ff14]/40">
+                                      {formatDate(grant.compute_activated_at)}
+                                    </span>
+                                  </span>
+                                )}
+                                {grant.compute_depleted_at && (
+                                  <span>
+                                    Depleted{" "}
+                                    <span className="text-[#fbbf24]/40">
+                                      {formatDate(grant.compute_depleted_at)}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              {/* Legacy SOL detail grid */}
+                              <div className="grid grid-cols-2 md:grid-cols-4 gap-px mt-4 md:mt-5">
+                                <Detail label="GPU" value={formatGpuType(grant.gpu_type)} />
+                                <Detail
+                                  label="Recommended hours"
+                                  value={fmtHours(grant.recommended_hours)}
+                                />
+                                {toNum(grant.gpu_rate_usd) !== null && (
+                                  <Detail
+                                    label="Rate"
+                                    value={`${fmtUsd(grant.gpu_rate_usd)}/hr`}
+                                  />
+                                )}
+                                <Detail label="Total cost" value={fmtUsd(grant.total_cost_usd)} />
+                              </div>
+
+                              {/* Dates */}
+                              <div className="flex gap-6 mt-4 text-[10px] text-white/25">
+                                <span>
+                                  Applied{" "}
+                                  <span className="text-white/40">
+                                    {formatDate(grant.created_at)}
+                                  </span>
+                                </span>
+                                {grant.approved_at && (
+                                  <span>
+                                    Approved{" "}
+                                    <span className="text-[#39ff14]/40">
+                                      {formatDate(grant.approved_at)}
+                                    </span>
+                                  </span>
+                                )}
+                                {grant.paid_at && (
+                                  <span>
+                                    Paid{" "}
+                                    <span className="text-[#39ff14]/40">
+                                      {formatDate(grant.paid_at)}
+                                    </span>
+                                  </span>
+                                )}
+                              </div>
+
+                              {/* Transaction info */}
+                              {grant.tx_signature && (
+                                <div className="mt-3 text-[10px]">
+                                  <span className="text-white/25">Tx: </span>
+                                  <a
+                                    href={`https://solscan.io/tx/${grant.tx_signature}`}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-white/40 hover:text-[#39ff14]/60 underline break-all"
+                                  >
+                                    {grant.tx_signature.slice(0, 20)}...
+                                    <ExternalLink size={9} className="inline ml-1" />
+                                  </a>
+                                </div>
+                              )}
+                            </>
                           )}
 
                           {/* Application content */}
-                          <div className="mt-5 md:mt-6">
-                            <p className="text-[8px] font-bold tracking-[0.25em] uppercase text-white/20 mb-3">
-                              Application
-                            </p>
-                            <div className="text-[11px] md:text-xs leading-relaxed text-white/45 border-l-2 border-white/8 pl-4 whitespace-pre-wrap">
-                              {grant.thread_content
-                                ?.replace(/^\*\*(.+?)\*\*\n*/, "")
-                                .trim()}
+                          {grant.thread_content && (
+                            <div className="mt-5 md:mt-6">
+                              <p className="text-[8px] font-bold tracking-[0.25em] uppercase text-white/20 mb-3">
+                                Application
+                              </p>
+                              <div className="text-[11px] md:text-xs leading-relaxed text-white/45 border-l-2 border-white/8 pl-4 whitespace-pre-wrap">
+                                {grant.thread_content
+                                  .replace(/^\*\*(.+?)\*\*\n*/, "")
+                                  .trim()}
+                              </div>
                             </div>
-                          </div>
+                          )}
+
+                          {/* Public response — reasoning is deliberately never exposed */}
+                          {grant.public_response && (
+                            <div className="mt-5 md:mt-6">
+                              <p className="text-[8px] font-bold tracking-[0.25em] uppercase text-white/20 mb-3">
+                                Response
+                              </p>
+                              <div className="border-l-2 border-[#39ff14]/20 pl-4">
+                                <p className="text-[11px] md:text-xs leading-relaxed text-white/55 whitespace-pre-wrap">
+                                  {grant.public_response}
+                                </p>
+                              </div>
+                            </div>
+                          )}
 
                           {/* Attachments */}
-                          {grant.attachment_urls?.length > 0 && (
+                          {attachments.length > 0 && (
                             <div className="mt-5 md:mt-6">
                               <p className="text-[8px] font-bold tracking-[0.25em] uppercase text-white/20 mb-3">
                                 Attachments
                               </p>
                               <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
-                                {grant.attachment_urls.map((att, i) =>
+                                {attachments.map((att, i) =>
                                   /\.(mp4|webm|mov)$/i.test(att.filename) ? (
                                     <video
                                       key={i}
@@ -437,23 +556,6 @@ export default function GrantsPage() {
                               </div>
                             </div>
                           )}
-
-                          {/* Assessment */}
-                          {assessment && (
-                            <div className="mt-5 md:mt-6">
-                              <p className="text-[8px] font-bold tracking-[0.25em] uppercase text-white/20 mb-3">
-                                Assessment
-                              </p>
-                              <div className="border-l-2 border-[#39ff14]/20 pl-4 space-y-2">
-                                <p className="text-[11px] md:text-xs leading-relaxed text-white/55">
-                                  {assessment.response}
-                                </p>
-                                <p className="text-[10px] leading-relaxed text-white/25 italic">
-                                  {assessment.reasoning}
-                                </p>
-                              </div>
-                            </div>
-                          )}
                         </div>
                       </motion.div>
                     )}
@@ -475,7 +577,7 @@ export default function GrantsPage() {
                 Request Compute <ExternalLink size={14} />
               </a>
               <p className="text-[11px] md:text-xs text-white/35 mt-2 md:mt-3 max-w-sm leading-5">
-                Apply in Discord &rarr; AI reviews &rarr; response in minutes.
+                Apply in Discord &rarr; AI reviews &rarr; SSH into your Modal GPU Sandbox in minutes.
               </p>
             </section>
           )}
@@ -500,6 +602,23 @@ export default function GrantsPage() {
       </motion.main>
         )}
       </VideoShowcase>
+    </div>
+  );
+}
+
+function Detail({
+  label,
+  value,
+  accent,
+}: {
+  label: string;
+  value: string;
+  accent?: string;
+}) {
+  return (
+    <div className="bg-white/[0.02] p-3">
+      <p className="text-[8px] font-bold tracking-[0.15em] uppercase text-white/25">{label}</p>
+      <p className={`text-[11px] mt-1 ${accent ?? "text-white/60"}`}>{value}</p>
     </div>
   );
 }
