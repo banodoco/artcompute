@@ -148,16 +148,16 @@ export default function GrantsPage() {
     load();
   }, []);
 
-  // Money, not a sum of mixed L40S / A100 / H100 / legacy SOL hours: what each
-  // grant mode actually allocated. Credit includes re-ups so that
-  // `Spent + Remaining = Credit` stays true per grant.
   const modalGrants = grants.filter((g) => g.grant_mode === "modal_compute");
   const legacyGrants = grants.length - modalGrants.length;
-  const creditAllocatedUsd = modalGrants.reduce(
+  const modalAllocatedUsd = modalGrants.reduce(
     (sum, g) => sum + (toNum(g.initial_credit_usd) ?? 0) + (toNum(g.reup_credit_usd) ?? 0),
     0
   );
-
+  const legacyFundedUsd = grants
+    .filter((g) => g.grant_mode !== "modal_compute")
+    .reduce((sum, g) => sum + (toNum(g.total_cost_usd) ?? 0), 0);
+  const totalFundedUsd = modalAllocatedUsd + legacyFundedUsd;
   // Live pool numbers — the view is the truth, the pilot sizing is the stand-in
   // while it is unavailable.
   const creditsAvailableUsd = toNum(pool?.credits_available_usd) ?? PILOT_CREDIT_USD;
@@ -194,60 +194,51 @@ export default function GrantsPage() {
             <h2 className="font-serif text-2xl md:text-4xl font-normal leading-tight text-white/95 tracking-tight">
               Approved Grants
             </h2>
-            <p className="text-xs md:text-sm leading-6 text-white/45 mt-3 max-w-lg">
-              Open source AI art projects funded through ArtCompute micro-grants — delivered as
-              Modal GPU sandboxes with raw SSH access.
-            </p>
-            <p className="text-[11px] md:text-xs leading-5 text-white/30 mt-2 max-w-lg">
-              Earlier grants were paid in SOL; new grants are Modal GPU credit with direct SSH.
+            <p className="text-xs md:text-sm leading-6 text-white/55 mt-3 max-w-xl">
+              We switched from crypto grants to live GPU machines on Modal. Earlier grants were paid
+              in SOL, which created wallet and setup friction — so we sold the crypto to buy Modal
+              compute credits and give approved artists direct SSH access to live GPUs.
             </p>
           </section>
 
           {/* Stats */}
           {!loading && grants.length > 0 && (
-            <section className="grid grid-cols-2 md:grid-cols-4 gap-px mb-8 md:mb-14">
-              <div className="border border-[#39ff14]/10 bg-[#39ff14]/[0.03] p-2.5 md:p-5">
-                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/40">
+            <section className="grid grid-cols-1 sm:grid-cols-3 gap-px mb-8 md:mb-12">
+              <div className="border border-[#39ff14]/10 bg-[#39ff14]/[0.03] p-3 md:p-5">
+                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/50">
                   Credits available
                 </p>
-                <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
+                <p className="text-sm md:text-lg font-bold mt-1 md:mt-1.5 text-white/85">
                   {fmtUsd(creditsAvailableUsd)}
                 </p>
                 <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
-                  not yet allocated
+                  ready for live Modal GPUs
                 </p>
               </div>
-              <div className="border border-[#38bdf8]/10 bg-[#38bdf8]/[0.03] p-2.5 md:p-5">
+              <div className="border border-[#38bdf8]/10 bg-[#38bdf8]/[0.03] p-3 md:p-5">
                 <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#38bdf8]/50">
-                  Grants
+                  Grants approved
                 </p>
-                <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
+                <p className="text-sm md:text-lg font-bold mt-1 md:mt-1.5 text-white/85">
                   {grants.length}
                 </p>
                 <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
-                  approved
+                  {modalGrants.length > 0
+                    ? `${modalGrants.length} Modal · ${legacyGrants} earlier SOL`
+                    : `${legacyGrants} earlier SOL grants`}
                 </p>
               </div>
-              <div className="border border-[#a78bfa]/10 bg-[#a78bfa]/[0.03] p-2.5 md:p-5">
+              <div className="border border-[#a78bfa]/10 bg-[#a78bfa]/[0.03] p-3 md:p-5">
                 <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#a78bfa]/50">
-                  Modal credit
+                  Total funded
                 </p>
-                <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
-                  {fmtUsd(creditAllocatedUsd)}
-                </p>
-                <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
-                  allocated to artists
-                </p>
-              </div>
-              <div className="border border-white/10 bg-white/[0.02] p-2.5 md:p-5">
-                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-white/35">
-                  Legacy SOL
-                </p>
-                <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
-                  {legacyGrants}
+                <p className="text-sm md:text-lg font-bold mt-1 md:mt-1.5 text-white/85">
+                  {fmtUsd(totalFundedUsd)}
                 </p>
                 <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
-                  earlier grants
+                  {modalAllocatedUsd > 0
+                    ? `${fmtUsd(modalAllocatedUsd)} Modal · ${fmtUsd(legacyFundedUsd)} SOL`
+                    : "across open-source projects"}
                 </p>
               </div>
             </section>
@@ -282,44 +273,30 @@ export default function GrantsPage() {
                     <div className="px-4 md:px-6 pb-5 md:pb-6 border-t border-white/5">
                       <p className="text-[11px] md:text-xs leading-5 md:leading-6 text-white/55 mt-4 md:mt-5 max-w-xl">
                         Paying grants out in crypto was a blocker — wallets and funding cloud accounts
-                        slowed everyone down. So we transferred the treasury into Modal compute
-                        credits: the Discord bot manages machines directly and hands approved artists
-                        SSH access to a GPU instead of a payout.
+                        slowed everyone down. We sold the SOL treasury to fund Modal compute credits
+                        so the Discord bot can spin up live GPU machines directly with SSH access.
                       </p>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-px mt-3 md:mt-4">
-                        <div className="border border-[#39ff14]/10 bg-[#39ff14]/[0.03] p-3 md:p-4">
-                          <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/50">
-                            Credits available
-                          </p>
-                          <p className="text-sm md:text-base font-bold mt-1.5 text-white/80">
-                            {fmtUsd(creditsAvailableUsd)}
-                          </p>
-                          <p className="text-[10px] md:text-[11px] text-white/40 mt-0.5">
-                            in Modal credit, available right now
-                          </p>
-                        </div>
-                        <div className="border border-[#a78bfa]/10 bg-[#a78bfa]/[0.03] p-3 md:p-4">
-                          <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#a78bfa]/50">
-                            Transferred into Modal
-                          </p>
-                          <p className="text-sm md:text-base font-bold mt-1.5 text-white/80">
-                            {fmtUsd(treasuryFundedUsd)}
-                          </p>
-                          <p className="text-[10px] md:text-[11px] text-white/40 mt-0.5">
-                            the SOL treasury, converted to compute credits
-                          </p>
-                          {CONVERSION_TX_URL && (
-                            <a
-                              href={CONVERSION_TX_URL}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              className="inline-flex items-center gap-1 text-[9px] md:text-[10px] text-white/35 hover:text-[#39ff14]/60 transition-colors underline mt-1.5"
-                            >
-                              View transfer on Solscan
-                              <ExternalLink size={9} />
-                            </a>
-                          )}
-                        </div>
+                      <div className="mt-3 md:mt-4 border border-[#a78bfa]/10 bg-[#a78bfa]/[0.03] p-3 md:p-4 max-w-md">
+                        <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#a78bfa]/50">
+                          SOL sold into Modal credits
+                        </p>
+                        <p className="text-sm md:text-base font-bold mt-1.5 text-white/80">
+                          {fmtUsd(treasuryFundedUsd)}
+                        </p>
+                        <p className="text-[10px] md:text-[11px] text-white/40 mt-0.5">
+                          converted to fund live Modal GPU machines
+                        </p>
+                        {CONVERSION_TX_URL && (
+                          <a
+                            href={CONVERSION_TX_URL}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-[9px] md:text-[10px] text-white/35 hover:text-[#39ff14]/60 transition-colors underline mt-1.5"
+                          >
+                            View transfer on Solscan
+                            <ExternalLink size={9} />
+                          </a>
+                        )}
                       </div>
                       <div className="mt-4 md:mt-5">
                         <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-white/30 mb-1.5">
