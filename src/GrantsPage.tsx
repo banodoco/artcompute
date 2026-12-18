@@ -6,6 +6,15 @@ import { VideoShowcase, ArtistBadge, SHOWCASE } from "./VideoShowcase";
 
 const SUPABASE_URL = "https://ujlwuvkrxlvoswwkerdf.supabase.co";
 const SUPABASE_KEY = "sb_publishable_O38oPBafrBoFrpi_rlWJvA_UJrulFsx";
+// Solana treasury — donations sent here are converted into Modal compute credits.
+const WALLET_ADDRESS = "FBXSuVueW9Z1U2RmgmYazAX1GGdzay75AKHD9ijJpszq";
+// The SOL -> Modal transfer happened once, so the explorer link is a single
+// constant; while it is null the page renders no link rather than a broken one.
+const CONVERSION_TX_URL: string | null = null;
+// Pilot sizing, used only until public_pool_view reports the live totals.
+const PILOT_CREDIT_USD = 1000;
+// BNDC's Discord guild id — pinned so the page never renders another guild's pool row.
+const BNDC_GUILD_ID = "1076117621407223829";
 
 interface Attachment {
   url: string;
@@ -45,6 +54,13 @@ interface Grant {
   paid_at: string | null;
   compute_activated_at: string | null;
   compute_depleted_at: string | null;
+}
+
+interface ComputePool {
+  guild_id: string;
+  treasury_funded_usd: number | null;
+  credits_available_usd: number | null;
+  solana_donation_wallet: string | null;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -102,16 +118,27 @@ async function fetchFromSupabase<T>(view: string): Promise<T> {
 
 export default function GrantsPage() {
   const [grants, setGrants] = useState<Grant[]>([]);
+  const [pool, setPool] = useState<ComputePool | null>(null);
   const [loading, setLoading] = useState(true);
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [showFunding, setShowFunding] = useState(false);
 
   useEffect(() => {
     const load = async () => {
       try {
-        const data = await fetchFromSupabase<Grant[]>(
-          "public_grants_view?select=*&order=created_at.desc"
-        );
-        setGrants(Array.isArray(data) ? data : []);
+        // One round trip for both views. A pool failure must never blank the grant
+        // list, so that half degrades to the pilot sizing instead of throwing.
+        const [grantsData, poolData] = await Promise.all([
+          fetchFromSupabase<Grant[]>("public_grants_view?select=*&order=created_at.desc"),
+          fetchFromSupabase<ComputePool[]>(
+            `public_pool_view?select=*&guild_id=eq.${BNDC_GUILD_ID}&limit=1`
+          ).catch((e) => {
+            console.error("Failed to load compute pool:", e);
+            return [] as ComputePool[];
+          }),
+        ]);
+        setGrants(Array.isArray(grantsData) ? grantsData : []);
+        setPool(Array.isArray(poolData) && poolData.length > 0 ? poolData[0] : null);
       } catch (e) {
         console.error("Failed to load grants:", e);
       } finally {
@@ -130,6 +157,12 @@ export default function GrantsPage() {
     (sum, g) => sum + (toNum(g.initial_credit_usd) ?? 0) + (toNum(g.reup_credit_usd) ?? 0),
     0
   );
+
+  // Live pool numbers — the view is the truth, the pilot sizing is the stand-in
+  // while it is unavailable.
+  const creditsAvailableUsd = toNum(pool?.credits_available_usd) ?? PILOT_CREDIT_USD;
+  const treasuryFundedUsd = toNum(pool?.treasury_funded_usd) ?? PILOT_CREDIT_USD;
+  const donationWallet = pool?.solana_donation_wallet || WALLET_ADDRESS;
 
   return (
     <div className="min-h-screen scanlines grain relative flex flex-col">
@@ -172,9 +205,20 @@ export default function GrantsPage() {
 
           {/* Stats */}
           {!loading && grants.length > 0 && (
-            <section className="grid grid-cols-3 gap-px mb-8 md:mb-14">
+            <section className="grid grid-cols-2 md:grid-cols-4 gap-px mb-8 md:mb-14">
               <div className="border border-[#39ff14]/10 bg-[#39ff14]/[0.03] p-2.5 md:p-5">
                 <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/40">
+                  Credits available
+                </p>
+                <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
+                  {fmtUsd(creditsAvailableUsd)}
+                </p>
+                <p className="text-[9px] md:text-[10px] text-white/40 mt-0.5 md:mt-1">
+                  not yet allocated
+                </p>
+              </div>
+              <div className="border border-[#38bdf8]/10 bg-[#38bdf8]/[0.03] p-2.5 md:p-5">
+                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#38bdf8]/50">
                   Grants
                 </p>
                 <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
@@ -195,8 +239,8 @@ export default function GrantsPage() {
                   allocated to artists
                 </p>
               </div>
-              <div className="border border-[#38bdf8]/10 bg-[#38bdf8]/[0.03] p-2.5 md:p-5">
-                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#38bdf8]/50">
+              <div className="border border-white/10 bg-white/[0.02] p-2.5 md:p-5">
+                <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-white/35">
                   Legacy SOL
                 </p>
                 <p className="text-xs md:text-lg font-bold mt-1 md:mt-1.5 text-white/80">
@@ -206,6 +250,102 @@ export default function GrantsPage() {
                   earlier grants
                 </p>
               </div>
+            </section>
+          )}
+
+          {/* Funding & Transparency — all the money detail lives here, not on the homepage */}
+          {!loading && (
+            <section className="border border-white/8 bg-white/[0.02] mb-8 md:mb-14">
+              <button
+                onClick={() => setShowFunding(!showFunding)}
+                className="w-full flex items-center justify-between gap-4 px-4 md:px-6 py-4 text-left hover:bg-white/[0.02] transition-colors cursor-pointer"
+              >
+                <span className="text-[9px] md:text-[10px] font-bold tracking-[0.25em] uppercase text-white/50">
+                  Funding &amp; Transparency
+                </span>
+                <ChevronDown
+                  size={14}
+                  className={`text-white/25 transition-transform duration-200 ${
+                    showFunding ? "rotate-180" : ""
+                  }`}
+                />
+              </button>
+              <AnimatePresence>
+                {showFunding && (
+                  <motion.div
+                    initial={{ height: 0, opacity: 0 }}
+                    animate={{ height: "auto", opacity: 1 }}
+                    exit={{ height: 0, opacity: 0 }}
+                    transition={{ duration: 0.3, ease: "easeOut" }}
+                    className="overflow-hidden"
+                  >
+                    <div className="px-4 md:px-6 pb-5 md:pb-6 border-t border-white/5">
+                      <p className="text-[11px] md:text-xs leading-5 md:leading-6 text-white/55 mt-4 md:mt-5 max-w-xl">
+                        Paying grants out in crypto was a blocker — wallets and funding cloud accounts
+                        slowed everyone down. So we transferred the treasury into Modal compute
+                        credits: the Discord bot manages machines directly and hands approved artists
+                        SSH access to a GPU instead of a payout.
+                      </p>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-px mt-3 md:mt-4">
+                        <div className="border border-[#39ff14]/10 bg-[#39ff14]/[0.03] p-3 md:p-4">
+                          <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#39ff14]/50">
+                            Credits available
+                          </p>
+                          <p className="text-sm md:text-base font-bold mt-1.5 text-white/80">
+                            {fmtUsd(creditsAvailableUsd)}
+                          </p>
+                          <p className="text-[10px] md:text-[11px] text-white/40 mt-0.5">
+                            in Modal credit, available right now
+                          </p>
+                        </div>
+                        <div className="border border-[#a78bfa]/10 bg-[#a78bfa]/[0.03] p-3 md:p-4">
+                          <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-[#a78bfa]/50">
+                            Transferred into Modal
+                          </p>
+                          <p className="text-sm md:text-base font-bold mt-1.5 text-white/80">
+                            {fmtUsd(treasuryFundedUsd)}
+                          </p>
+                          <p className="text-[10px] md:text-[11px] text-white/40 mt-0.5">
+                            the SOL treasury, converted to compute credits
+                          </p>
+                          {CONVERSION_TX_URL && (
+                            <a
+                              href={CONVERSION_TX_URL}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 text-[9px] md:text-[10px] text-white/35 hover:text-[#39ff14]/60 transition-colors underline mt-1.5"
+                            >
+                              View transfer on Solscan
+                              <ExternalLink size={9} />
+                            </a>
+                          )}
+                        </div>
+                      </div>
+                      <div className="mt-4 md:mt-5">
+                        <p className="text-[8px] md:text-[9px] font-bold tracking-[0.15em] uppercase text-white/30 mb-1.5">
+                          SOL donation wallet
+                        </p>
+                        <p className="text-[9px] md:text-[10px] text-white/40 break-all select-all">
+                          {donationWallet}
+                        </p>
+                        <a
+                          href={`https://solscan.io/account/${donationWallet}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 text-[9px] md:text-[10px] text-white/35 hover:text-[#39ff14]/60 transition-colors underline mt-1.5"
+                        >
+                          View on Solscan
+                          <ExternalLink size={9} />
+                        </a>
+                        <p className="text-[10px] md:text-[11px] text-white/30 mt-2 leading-5">
+                          Donations sent there are converted into Modal compute credits that fund GPU
+                          grants. Nothing is ever paid out in crypto.
+                        </p>
+                      </div>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </section>
           )}
 
